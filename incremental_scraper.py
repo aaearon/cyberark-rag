@@ -40,7 +40,38 @@ SKIP_EXTENSIONS = frozenset({
     ".css", ".js", ".ico", ".woff", ".woff2", ".ttf", ".eot",
 })
 
-USER_AGENT = "CyberArkRAGBot/2.0 (+https://github.com/infamousjoeg/cyberark-rag)"
+USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36"
+
+# Per-product sitemap pattern: https://docs.cyberark.com/{slug}/latest/en/sitemap.xml
+# Sitemaps contain no lastmod; change detection uses content hashing.
+PRODUCT_SITEMAP_SLUGS = [
+    "secrets-manager-saas",
+    "secrets-manager-sh",
+    "conjur-open-source",
+    "pam-self-hosted",
+    "privilege-cloud-standard",
+    "privilege-cloud-shared-services",
+    "privilege-cloud-secrets-rotation",
+    "credential-providers",
+    "epm",
+    "dpa",
+    "wpm",
+    "sca",
+    "sws",
+    "isi",
+    "audit",
+    "identity",
+    "identity-flows",
+    "identity-administration",
+    "identity-compliance",
+    "ispss-deployment",
+    "secrets-hub-pam-sh",
+    "secrets-hub-privilege-cloud",
+    "connector-management",
+    "remote-access-standard",
+    "remote-access-on-prem",
+    "remote-access-shared-services",
+]
 
 
 class ScraperState:
@@ -202,27 +233,40 @@ class IncrementalScraper:
 
     def fetch_sitemap_urls(self) -> List[Tuple[str, Optional[str]]]:
         """
-        Discover URLs from docs.cyberark.com sitemap(s).
+        Discover URLs from per-product sitemaps on docs.cyberark.com.
+
+        Each product has its own sitemap at:
+        https://docs.cyberark.com/{slug}/latest/en/sitemap.xml
 
         Returns:
-            List of (url, lastmod) tuples. lastmod may be None.
+            List of (url, lastmod) tuples. lastmod is always None (not in sitemaps).
         """
-        sitemap_candidates = [
-            "https://docs.cyberark.com/sitemap.xml",
-            "https://docs.cyberark.com/sitemap_index.xml",
-        ]
+        all_urls: List[Tuple[str, Optional[str]]] = []
+        failed: List[str] = []
 
-        for sitemap_url in sitemap_candidates:
+        for slug in PRODUCT_SITEMAP_SLUGS:
+            sitemap_url = f"https://docs.cyberark.com/{slug}/latest/en/sitemap.xml"
             try:
                 urls = self._parse_sitemap(sitemap_url, depth=0)
                 if urls:
-                    logger.info("Discovered %d URLs from %s", len(urls), sitemap_url)
-                    return urls
+                    logger.info("  %s: %d URLs", slug, len(urls))
+                    all_urls.extend(urls)
+                else:
+                    logger.debug("  %s: empty sitemap", slug)
             except Exception as e:
-                logger.debug("Sitemap %s failed: %s", sitemap_url, e)
+                logger.debug("  %s: failed (%s)", slug, e)
+                failed.append(slug)
+
+        if failed:
+            logger.warning("Sitemaps failed for: %s", ", ".join(failed))
+
+        if all_urls:
+            logger.info("Discovered %d total URLs across %d product sitemaps",
+                        len(all_urls), len(PRODUCT_SITEMAP_SLUGS) - len(failed))
+            return all_urls
 
         # Fallback: inventory existing scraped docs
-        logger.warning("No sitemap found, falling back to existing scraped_docs inventory")
+        logger.warning("No sitemap URLs found, falling back to existing scraped_docs inventory")
         return self._inventory_existing_docs()
 
     def _parse_sitemap(
